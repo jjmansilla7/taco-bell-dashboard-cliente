@@ -98,6 +98,18 @@ input.search{width:100%; max-width:280px; padding:7px 10px; border:1px solid var
 .footer-note{color:var(--text-muted); font-size:11px; margin-top:36px; border-top:1px solid var(--grid); padding-top:14px; line-height:1.6;}
 .small-muted{color:var(--text-muted); font-size:11.5px;}
 
+.filter-bar{display:flex; flex-wrap:wrap; align-items:center; gap:14px; margin-top:16px; padding:12px 14px; background:var(--card); border:1px solid var(--border); border-radius:10px;}
+.preset-group{display:flex; flex-wrap:wrap; gap:6px;}
+.preset-btn{background:none; border:1px solid var(--border); border-radius:999px; padding:6px 13px; font-size:12px; font-weight:600; color:var(--text-secondary); cursor:pointer; font-family:inherit;}
+.preset-btn:hover{color:var(--p1); border-color:var(--p1);}
+.preset-btn.active{background:var(--p1); border-color:var(--p1); color:#fff;}
+.date-range{display:flex; flex-wrap:wrap; align-items:center; gap:7px; font-size:12px; color:var(--text-secondary);}
+.date-range label{font-weight:600;}
+.date-range input[type="date"]{padding:5px 8px; border:1px solid var(--border); border-radius:7px; background:var(--surface-1); color:var(--text-primary); font-size:12px; font-family:inherit;}
+.clear-filter-btn{background:none; border:none; color:var(--text-muted); font-size:12px; text-decoration:underline; cursor:pointer; font-family:inherit; padding:0;}
+.clear-filter-btn:hover{color:var(--p1);}
+#filterSummary{margin-left:auto; font-size:11.5px; color:var(--text-secondary);}
+
 #loginScreen{min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px;}
 .login-card{background:var(--card); border:1px solid var(--border); border-radius:14px; padding:36px 32px; width:100%; max-width:360px; box-shadow:0 10px 40px rgba(104,35,144,.08);}
 .login-card .logos{display:flex; align-items:center; justify-content:center; gap:14px; margin-bottom:22px;}
@@ -156,6 +168,24 @@ input.search{width:100%; max-width:280px; padding:7px 10px; border:1px solid var
   <button class="tab-btn" data-tab="repuestos">Repuestos</button>
   <button class="tab-btn" data-tab="accesorios">Accesorios</button>
 </nav>
+
+<div class="filter-bar">
+  <div class="preset-group">
+    <button class="preset-btn active" data-preset="all" type="button">Todo</button>
+    <button class="preset-btn" data-preset="thisMonth" type="button">Este mes</button>
+    <button class="preset-btn" data-preset="lastMonth" type="button">Mes pasado</button>
+    <button class="preset-btn" data-preset="last3" type="button">Últimos 3 meses</button>
+    <button class="preset-btn" data-preset="thisYear" type="button">Este año</button>
+  </div>
+  <div class="date-range">
+    <label for="dateStart">Desde</label>
+    <input type="date" id="dateStart">
+    <label for="dateEnd">Hasta</label>
+    <input type="date" id="dateEnd">
+    <button class="clear-filter-btn" id="clearFilterBtn" type="button">Limpiar</button>
+  </div>
+  <div id="filterSummary"></div>
+</div>
 
 <section class="panel active" id="panel-tickets">
   <div class="section-title">Resumen general</div>
@@ -334,6 +364,9 @@ function buildClasificacion(rows) {
 }
 
 let ALL_ROWS = [];
+let FILTERED_ROWS = [];
+let DATE_START = null; // "YYYY-MM-DD" o null
+let DATE_END = null;
 
 function show(id) { document.getElementById(id).style.display = "block"; }
 function hide(id) { document.getElementById(id).style.display = "none"; }
@@ -414,13 +447,64 @@ async function loadData() {
   ALL_ROWS = all;
   const now = new Date().toLocaleString("es-GT");
   sub.textContent = `${ALL_ROWS.length} tareas registradas · actualizado ${now}`;
-  renderAll();
+  applyDateFilter();
 }
 
 let CLASIFICACION = { repuestoItems: [], accesorioItems: [] };
 
+// ---- Filtro de fechas (afecta las 3 pestañas por igual) ----
+
+function startOfMonth(d) { return new Date(d.getFullYear(), d.getMonth(), 1); }
+function endOfMonth(d) { return new Date(d.getFullYear(), d.getMonth() + 1, 0); }
+function fmtISODate(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+
+function setActivePreset(preset) {
+  document.querySelectorAll(".preset-btn").forEach(b => b.classList.toggle("active", b.dataset.preset === preset));
+}
+
+function setPreset(preset) {
+  const today = new Date();
+  let start = null, end = null;
+  if (preset === "thisMonth") { start = startOfMonth(today); end = endOfMonth(today); }
+  else if (preset === "lastMonth") { const d = new Date(today.getFullYear(), today.getMonth() - 1, 1); start = startOfMonth(d); end = endOfMonth(d); }
+  else if (preset === "last3") { start = new Date(today.getFullYear(), today.getMonth() - 2, 1); end = endOfMonth(today); }
+  else if (preset === "thisYear") { start = new Date(today.getFullYear(), 0, 1); end = new Date(today.getFullYear(), 11, 31); }
+  DATE_START = start ? fmtISODate(start) : null;
+  DATE_END = end ? fmtISODate(end) : null;
+  document.getElementById("dateStart").value = DATE_START || "";
+  document.getElementById("dateEnd").value = DATE_END || "";
+  setActivePreset(preset);
+  applyDateFilter();
+}
+
+function applyDateFilter() {
+  FILTERED_ROWS = ALL_ROWS.filter(r => {
+    const f = cleanVal(r.fecha_orden);
+    if (!f) return !(DATE_START || DATE_END);
+    if (DATE_START && f < DATE_START) return false;
+    if (DATE_END && f > DATE_END) return false;
+    return true;
+  });
+  const el = document.getElementById("filterSummary");
+  el.textContent = (DATE_START || DATE_END) ? `Mostrando ${FILTERED_ROWS.length} de ${ALL_ROWS.length} tareas` : "";
+  renderAll();
+}
+
+document.querySelectorAll(".preset-btn").forEach(b => b.addEventListener("click", () => setPreset(b.dataset.preset)));
+document.getElementById("dateStart").addEventListener("change", () => {
+  DATE_START = document.getElementById("dateStart").value || null;
+  setActivePreset("custom");
+  applyDateFilter();
+});
+document.getElementById("dateEnd").addEventListener("change", () => {
+  DATE_END = document.getElementById("dateEnd").value || null;
+  setActivePreset("custom");
+  applyDateFilter();
+});
+document.getElementById("clearFilterBtn").addEventListener("click", () => setPreset("all"));
+
 function renderAll() {
-  CLASIFICACION = buildClasificacion(ALL_ROWS);
+  CLASIFICACION = buildClasificacion(FILTERED_ROWS);
   renderKpiGlobal();
   renderTicketsTable();
   renderItemsTab(CLASIFICACION.repuestoItems, "repuestosRanking", "repuestosTable", "kpiRepuestos", "repuestos", "searchRepuestos", "repuestoSort");
@@ -451,7 +535,7 @@ function renderRankedBars(containerId, entries) {
 
 function renderChartSucursales() {
   const counts = {};
-  ALL_ROWS.forEach(r => {
+  FILTERED_ROWS.forEach(r => {
     const v = cleanVal(r.sucursal);
     if (v) counts[v] = (counts[v] || 0) + 1;
   });
@@ -461,7 +545,7 @@ function renderChartSucursales() {
 
 function renderChartServicio() {
   const counts = {};
-  ALL_ROWS.forEach(r => {
+  FILTERED_ROWS.forEach(r => {
     const v = cleanVal(r.servicio);
     if (v) counts[v] = (counts[v] || 0) + 1;
   });
@@ -472,7 +556,7 @@ function renderChartServicio() {
 // Línea de tendencia: cantidad de tareas por mes (orden cronológico).
 function renderChartTrend() {
   const counts = {};
-  ALL_ROWS.forEach(r => {
+  FILTERED_ROWS.forEach(r => {
     const f = cleanVal(r.fecha_orden);
     if (!f || f.length < 7) return;
     const key = f.slice(0, 7); // YYYY-MM
@@ -590,11 +674,11 @@ function renderLineChart(containerId, points) {
 }
 
 function renderKpiGlobal() {
-  const sucursales = new Set(ALL_ROWS.map(r => cleanVal(r.sucursal)).filter(Boolean));
-  const equipos = new Set(ALL_ROWS.map(r => cleanVal(r.equipo)).filter(Boolean));
-  const conRepuesto = ALL_ROWS.filter(r => cleanVal(r.repuesto) || cleanVal(r.insumos)).length;
+  const sucursales = new Set(FILTERED_ROWS.map(r => cleanVal(r.sucursal)).filter(Boolean));
+  const equipos = new Set(FILTERED_ROWS.map(r => cleanVal(r.equipo)).filter(Boolean));
+  const conRepuesto = FILTERED_ROWS.filter(r => cleanVal(r.repuesto) || cleanVal(r.insumos)).length;
   document.getElementById("kpiGlobal").innerHTML = `
-    <div class="kpi"><div class="val">${ALL_ROWS.length}</div><div class="lbl">Tareas concretadas</div></div>
+    <div class="kpi"><div class="val">${FILTERED_ROWS.length}</div><div class="lbl">Tareas concretadas</div></div>
     <div class="kpi"><div class="val">${sucursales.size}</div><div class="lbl">Sucursales atendidas</div></div>
     <div class="kpi"><div class="val">${equipos.size}</div><div class="lbl">Tipos de equipo distintos</div></div>
     <div class="kpi"><div class="val">${conRepuesto}</div><div class="lbl">Tareas con repuesto o insumo</div></div>
@@ -609,7 +693,7 @@ function ticketId(r) {
 
 function renderTicketsTable() {
   const q = (document.getElementById("searchTickets").value || "").toUpperCase();
-  let rows = ALL_ROWS.filter(r => {
+  let rows = FILTERED_ROWS.filter(r => {
     if (!q) return true;
     const hay = [r.sucursal, r.equipo, r.descripcion, r.servicio, ticketId(r)].map(x => (x || "").toString().toUpperCase()).join(" | ");
     return hay.includes(q);
